@@ -12,42 +12,43 @@ namespace cxx {
 
 template <typename T, typename P>
 class playlist {
+    private:
+        struct TrackMetaData;
+        struct PlaylistEntry;
 
-    struct track_info;
-    struct playlist_entry;
+        using TrackMap        = std::map<T, TrackMetaData>;
+        using TrackMapIter    = typename TrackMap::iterator;
 
-    using map_t           = std::map<T, track_info>;
-    using sorted_list_t   = std::list<T>;
-    using list_t          = std::list<playlist_entry>;
-    
-    using map_iter       = typename map_t::iterator;
-    using queue_iterator     = typename list_t::iterator;
-    using sorted_position     = typename sorted_list_t::iterator;
+        using SortedTrackList = std::list<const TrackMapIter>; 
+        using SortedTrackIter   = typename SortedTrackList::iterator;
+        
+        using PlaylistList    = std::list<PlaylistEntry>;
+        using PlaylistIter = typename PlaylistList::iterator;
 
-    using tracklist_position = std::list<queue_iterator>;
+        using TrackOccurences = std::list<PlaylistIter>;
 
-    struct playlist_entry {
-        map_iter registry_it;
-        P params;
-    };
+        struct PlaylistEntry {
+            TrackMapIter registry_iter_;
+            P params_;
+        };
 
-    struct track_info {
-        sorted_position sorted_pos;
-        tracklist_position positions;
-    };
+        struct TrackMetaData {
+            SortedTrackIter sorted_iter_;
+            TrackOccurences positions_;
+        };
 
-    struct Storage {
-            map_t tracks_storage_;
-            sorted_list_t sorted_tracks_;
-            list_t track_list_;
+        struct Storage {
+            TrackMap tracks_storage_;
+            SortedTrackList sorted_tracks_;
+            PlaylistList track_list_;
 
             Storage() = default;
 
             Storage(const Storage& other)
             {
-                for (const auto& old_entry : other.track_list_) {
-                    const T& track_val = old_entry.map_it->first;
-                    const P& params = old_entry.params;
+                for (const PlaylistEntry& old_entry : other.track_list_) {
+                    const T& track_val = old_entry.registry_iter_->first;
+                    const P& params = old_entry.params_;
 
                     push_back(track_val, params);
                 }
@@ -59,196 +60,187 @@ class playlist {
 
                 if (was_inserted) {
                     auto next_map_it = std::next(map_iterator);
-                    sorted_position insert_pos = (next_map_it == tracks_storage_.end()) 
+                    auto insert_pos = (next_map_it == tracks_storage_.end()) 
                         ? sorted_tracks_.end() 
-                        : next_map_it->second.sorted_pos;
-                    
-                    auto new_sorted_it = sorted_tracks_.insert(insert_pos, &map_iterator->first);
-                    map_iterator->second.sorted_pos = new_sorted_it;
+                        : next_map_it->second.sorted_iter_;
+
+                    auto new_it = sorted_tracks_.insert(insert_pos, map_iterator);
+                    map_iterator->second.sorted_iter_ = new_it;
                 }
 
-                track_list.push_back({ map_iterator, params });
-                auto new_queue_it = std::prev(track_list.end());
-
-                map_iterator->second.positions.push_back(new_queue_it);
-                
+                track_list_.push_back({ map_iterator, params });
+                auto new_queue_it = std::prev(track_list_.end());
+                map_iterator->second.positions_.push_back(new_queue_it);
             }
 
-            void pop_front() {
-                auto& entry = track_list.front();
-                auto map_it = entry.map_it;
-                
+
+            void pop_front()
+            {
+                PlaylistEntry& entry = track_list_.front();
+                auto map_it = entry.track_iter;
+
                 map_it->second.positions.pop_front();
 
                 if (map_it->second.positions.empty()) {
-                    sorted_tracks_.erase(map_it->second.sorted_pos);
+                    sorted_tracks_.erase(map_it->second.sorted_iter);
                     tracks_storage_.erase(map_it);
                 }
-                track_list.pop_front();
-        }
 
-            void remove(const T& track) {
+                track_list_.pop_front();
+            }
+
+
+            void remove(const T& track)
+            {
                 auto map_it = tracks_storage_.find(track);
-                if (map_it == tracks_storage_.end()) throw std::invalid_argument("not found");
+                if (map_it == tracks_storage_.end())
+                    throw std::invalid_argument("Track not found");
 
                 for (auto q_it : map_it->second.positions) {
-                    track_list.erase(q_it);
+                    track_list_.erase(q_it);
                 }
 
-                sorted_tracks_.erase(map_it->second.sorted_pos);
+                sorted_tracks_.erase(map_it->second.sorted_iter);
                 tracks_storage_.erase(map_it);
             }
-    };
+        };
 
-    std::shared_ptr<Storage> data;
+        std::shared_ptr<Storage> storage_;
 
-    void detach() {
-        if (data && data.use_count() > 1) {
-            data = std::make_shared<Storage>(*data);
+        void detach() 
+        {
+            if (!storage_.unique()) {
+                storage_ = std::make_shared<Storage>(*storage_);
+            }
         }
-    }
 
-public:
+    public:
+        playlist() : storage_(std::make_shared<Storage>()) {}
+        playlist(const playlist& other) noexcept : storage_(other.storage_) {}
+        playlist(playlist&& other) noexcept : storage_(std::move(other.storage_)) {
+            other.storage_ = std::make_shared<Storage>();
+        }
 
-    class play_iterator {
+        playlist& operator=(playlist other) noexcept {
+            std::swap(storage_, other.storage_);
+            return *this;
+        }
+
+        void push_back(const T& track, const P& params)
+        {
+            detach();
+            storage_.get().push_back(track, params);
+        }
+
+        void pop_front() {
+            if (storage_->sequence.empty()) 
+                throw std::out_of_range("playlist::pop_front");
+            detach();
+            storage_.get().pop_front();
+        }
+
+        std::pair<const T&, P&> front()
+        {
+            if (storage_->track_list_.empty()) {
+                throw std::out_of_range("playlist::front: playlist is empty");
+            }
+
+            detach();
+            auto& entry = storage_->track_list_.front();
+            return { entry.registry_iter_->first, entry.params_ };
+        }
+
+        void remove(const T& track) {
+            detach();
+            storage_.get().remove(track);
+        }
+
+        void clear() {
+            detach();
+            storage_.get().clear();
+        }
+
+        size_t size() const noexcept { return storage_->sequence.size(); }
+
+        class play_iterator {
+            friend class Playlist;
+        private:
+            PlaylistIter current_;
+
+            explicit play_iterator(PlaylistIter iter) : current_(iter) {}
+            play_iterator() = default;
         public:
-            using iterator_category = std::forward_iterator_tag;
-            using value_type        = std::pair<const T&, const P&>;
-            using difference_type   = std::ptrdiff_t;
-            using pointer           = void;
-            using reference         = void;
+            play_iterator& operator=(const play_iterator& other) = default;
+
+            bool operator==(const play_iterator& other) const { return current_ == other.current_; }
+            bool operator!=(const play_iterator& other) const { return current_ != other.current_; }
+
+            play_iterator& operator++() { ++current_; return *this; }
+            play_iterator operator++(int) { play_iterator temp = *this; ++(*this); return temp; }
+        };
+
+        play_iterator play_begin() const { return play_iterator(storage_->track_list_.begin()); }
+        play_iterator play_end() const { return play_iterator(storage_->track_list_.end()); }
+
+        class sorted_iterator {
+            friend class Playlist;
 
         private:
-            typename list_type::const_iterator it;
+            SortedTrackIter current_;
 
-            friend class playlist;
-            explicit play_iterator(typename list_type::const_iterator it) : it(it) {}
-
+            explicit sorted_iterator(SortedTrackIter iter) noexcept : current_(iter) {}
+            sorted_iterator() = default;
         public:
-            play_iterator() = default;
-            play_iterator(const play_iterator&) = default;
-            play_iterator& operator=(const play_iterator&) = default;
+            sorted_iterator& operator=(const sorted_iterator& other) = default;
 
-            bool operator==(const play_iterator& o) const noexcept { return it == o.it; }
-            bool operator!=(const play_iterator& o) const noexcept { return it != o.it; }
+            bool operator==(const sorted_iterator& other) const noexcept { return current_ == other.current_; }
+            bool operator!=(const sorted_iterator& other) const noexcept { return current_ != other.current_; }
 
-            play_iterator& operator++() noexcept {
-                ++it;
-                return *this;
-            }
+            sorted_iterator& operator++() noexcept { ++current_; return *this; }
+            sorted_iterator operator++(int) noexcept { sorted_iterator temp = *this; ++(*this); return temp; } 
 
-            play_iterator operator++(int) noexcept {
-                play_iterator tmp = *this;
-                ++it;
-                return tmp;
-            }
-    };
+            const TrackMetaData& operator*() const noexcept { return **current_; }
+            const TrackMetaData* operator->() const noexcept { return &(**current_); }
+        };
 
-    class sorted_iterator {
-        using map_iter = typename std::map<T, std::shared_ptr<const T>>::const_iterator;
-        map_iter it;
-        friend class playlist;
-    public:
-        sorted_iterator() = default;
-        explicit sorted_iterator(map_iter it) : it(it) {}
-        
-        sorted_iterator& operator=(const sorted_iterator&) = default;
-        bool operator==(const sorted_iterator& o) const { return it == o.it; }
-        bool operator!=(const sorted_iterator& o) const { return it != o.it; }
-        sorted_iterator& operator++() { ++it; return *this; }
-        sorted_iterator operator++(int) { sorted_iterator tmp = *this; ++it; return tmp; }
-    };
-
-    playlist() : data(std::make_shared<Storage>()) {}
-    playlist(const playlist& other) noexcept : data(other.data) {}
-    playlist(playlist&& other) noexcept : data(std::move(other.data)) {
-        other.data = std::make_shared<Storage>();
-    }
-
-    playlist& operator=(playlist other) noexcept {
-        std::swap(data, other.data);
-        return *this;
-    }
-
-    /* We must do in nlogn*/
-    void push_back(const T& track, const P& params) {
-        detach();
-        auto it = data->registry.find(track);
-        if (it == data->registry.end()) {
-            it = data->registry.emplace(track, std::make_shared<const T>(track)).first;
+        sorted_iterator sorted_begin() const noexcept { 
+            return sorted_iterator(storage_->sorted_tracks_.begin()); 
         }
-        data->sequence.emplace_back(it->second, params);
-    }
 
-    void pop_front() {
-        if (data->sequence.empty()) throw std::out_of_range("playlist::pop_front");
-        detach();
-        data->sequence.pop_front();
-    }
-
-    const std::pair<const T&, const P&> front() {
-        if (data->sequence.empty()) throw std::out_of_range("playlist::front");
-        return {*(data->sequence.front().first), data->sequence.front().second};
-    }
-
-    void remove(const T& track) {
-        detach();
-        auto it_reg = data->registry.find(track);
-        if (it_reg == data->registry.end()) throw std::invalid_argument("playlist::remove");
-
-        auto& seq = data->sequence;
-        bool removed = false;
-        for (auto it = seq.begin(); it != seq.end(); ) {
-            if (*(it->first) == track) {
-                it = seq.erase(it);
-                removed = true;
-            } else {
-                ++it;
-            }
+        sorted_iterator sorted_end() const noexcept { 
+            return sorted_iterator(storage_->sorted_tracks_.end()); 
         }
-        if (!removed) throw std::invalid_argument("playlist::remove");
-        data->registry.erase(it_reg);
-    }
 
-    void clear() {
-        detach();
-        data->sequence.clear();
-        data->registry.clear();
-    }
+        const std::pair<const T&, const P&> play(const play_iterator& it) const noexcept {
+            auto list_iter = it.current_; 
+            auto map_iter = list_iter->registry_iter_;
 
-    size_t size() const noexcept { return data->sequence.size(); }
-
-    const std::pair<const T&, const P&> play(const play_iterator& it) const {
-        return {*(it.it->first), it.it->second};
-    }
-
-    const std::pair<const T&, size_t> pay(const sorted_iterator& it) const {
-        const T& track = it.it->first;
-        size_t count = 0;
-        for (const auto& item : data->sequence) {
-            if (*(item.first) == track) count++;
+            return { map_iter->first, list_iter->params_ };
         }
-        return {track, count};
-    }
 
-    P& params(const play_iterator& it) {
-        auto dist = std::distance(data->sequence.cbegin(), it.it);
-        detach(); 
-        auto new_it = data->sequence.begin();
-        std::advance(new_it, dist);
-        return new_it->second;
-    }
+        const std::pair<const T&, size_t> pay(const sorted_iterator& it) const noexcept {
+            auto map_iter = *it.current_; 
 
-    const P& params(const play_iterator& it) const {
-        return it.it->second;
-    }
+            const T& track_id = map_iter->first;
+            size_t count = map_iter->second.positions_.size();
 
-    play_iterator play_begin() const { return play_iterator(data->sequence.begin()); }
-    play_iterator play_end() const { return play_iterator(data->sequence.end()); }
-    sorted_iterator sorted_begin() const { return sorted_iterator(data->registry.begin()); }
-    sorted_iterator sorted_end() const { return sorted_iterator(data->registry.end()); }
+            return {track_id, count};
+        }
+
+        P& params(const play_iterator& it) {
+            auto dist = std::distance(storage_->track_list_.cbegin(), it.current_);
+            detach(); 
+
+            auto new_it = storage_->track_list_.begin();
+            std::advance(new_it, dist);
+            return new_it->params_;
+        }
+
+        const P& params(const play_iterator& it) const noexcept {
+            return it.current_->params_;
+        }
 };
 
-} // namespace cxx
+} 
 
 #endif
