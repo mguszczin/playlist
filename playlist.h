@@ -12,28 +12,71 @@ namespace cxx {
 
     template <typename T, typename P> class playlist {
       private:
+        /* Forward declarations*/
         struct TrackMetaData;
         struct PlaylistEntry;
 
+        /*
+         * We use std::map or std::list because iterators
+         * to elements remain valid even if other elements are added or removed.
+         * This "Iterator Stability" is the foundation of this architecture.
+         */
+
+        /*
+         * PRIMARY STORAGE (The Owner)
+         * - Type: std::map<T, TrackMetaData>
+         * - Purpose: Owns the actual memory for the track metadata.
+         * - Why Map?: Provides O(log N) lookup by ID (type T) and ensures that
+         * pointers/iterators to these elements remain valid forever,
+         * even as other tracks are added or deleted.
+         */
         using TrackMap = std::map<T, TrackMetaData>;
         using TrackMapIter = typename TrackMap::iterator;
 
+        /*
+         * List for sorted tracks
+         * - Purpose: Maintains a custom order of T
+         * - Content: Stores *iterators* pointing back to the TrackMap.
+         * (insertion is in push_back)
+         * - Allows us to insert a track into the middle of the sorted order
+         * or remove it in O(1) time (given an iterator) without shifting the
+         * rest
+         */
         using SortedTrackList = std::list<const TrackMapIter>;
         using SortedTrackIter = typename SortedTrackList::iterator;
 
+        /*
+         * List for queue of tracks
+         * - Type: std::list<PlaylistEntry>
+         * - Purpose: Represents the actual sequence of tracks the user is
+         * listening to.
+         * - Content: Stores 'PlaylistEntry' objects which link back to the
+         * TrackMap and hold playback-specific params.
+         */
         using PlaylistList = std::list<PlaylistEntry>;
         using PlaylistIter = typename PlaylistList::iterator;
 
-        using TrackOccurences = std::list<PlaylistIter>;
-
         struct PlaylistEntry {
+            /*
+             * Connects this list position to the central 'tracks_storage_'.
+             * Allows access to metadata (Title, Artist) without data
+             * duplication and ensures we can track which library item this
+             * entry represents.
+             */
             TrackMapIter registry_iter_;
+
+            /* Parameter for our playlist entry */
             P params_;
         };
 
         struct TrackMetaData {
+            /* Stores an iterator to our node in the sorted list; used for O(1)
+             * removal. */
             SortedTrackIter sorted_iter_;
-            TrackOccurences positions_;
+
+            /* Registry of every position in the playlist queue where this track
+             * (T) appears. */
+            std::list<PlaylistIter> positions_;
         };
 
         struct Storage {
