@@ -42,7 +42,7 @@ namespace cxx {
          * or remove it in O(1) time (given an iterator) without shifting the
          * rest
          */
-        using SortedTrackList = std::list<const TrackMapIter>;
+        using SortedTrackList = std::list<TrackMapIter>;
         using SortedTrackIter = typename SortedTrackList::iterator;
 
         /*
@@ -120,12 +120,12 @@ namespace cxx {
             void pop_front()
             {
                 PlaylistEntry &entry = track_list_.front();
-                auto map_it = entry.track_iter;
+                auto map_it = entry.registry_iter_;
 
-                map_it->second.positions.pop_front();
+                map_it->second.positions_.pop_front();
 
-                if (map_it->second.positions.empty()) {
-                    sorted_tracks_.erase(map_it->second.sorted_iter);
+                if (map_it->second.positions_.empty()) {
+                    sorted_tracks_.erase(map_it->second.sorted_iter_);
                     tracks_storage_.erase(map_it);
                 }
 
@@ -138,12 +138,19 @@ namespace cxx {
                 if (map_it == tracks_storage_.end())
                     throw std::invalid_argument("Track not found");
 
-                for (auto q_it : map_it->second.positions) {
-                    track_list_.erase(q_it);
+                for (auto track_it : map_it->second.positions_) {
+                    track_list_.erase(track_it);
                 }
 
-                sorted_tracks_.erase(map_it->second.sorted_iter);
+                sorted_tracks_.erase(map_it->second.sorted_iter_);
                 tracks_storage_.erase(map_it);
+            }
+
+            void clear()
+            {
+                track_list_.clear();
+                sorted_tracks_.clear();
+                tracks_storage_.clear();
             }
         };
 
@@ -174,15 +181,15 @@ namespace cxx {
         void push_back(const T &track, const P &params)
         {
             detach();
-            storage_.get().push_back(track, params);
+           storage_->push_back(track, params);
         }
 
         void pop_front()
         {
-            if (storage_->registry_iter_.empty())
+            if (storage_->track_list_.empty())
                 throw std::out_of_range("playlist::pop_front");
             detach();
-            storage_.get().pop_front();
+            storage_->pop_front();
         }
 
         std::pair<const T &, P &> front()
@@ -199,19 +206,19 @@ namespace cxx {
         void remove(const T &track)
         {
             detach();
-            storage_.get().remove(track);
+            storage_->remove(track);
         }
 
         void clear()
         {
             detach();
-            storage_.get().clear();
+            storage_->clear();
         }
 
-        size_t size() const noexcept { return storage_->sequence.size(); }
+        size_t size() const noexcept { return storage_->track_list_.size(); }
 
         class play_iterator {
-            friend class Playlist;
+            friend class playlist<T, P>;
 
           private:
             PlaylistIter current_;
@@ -254,7 +261,7 @@ namespace cxx {
         }
 
         class sorted_iterator {
-            friend class Playlist;
+            friend class playlist<T, P>;
 
           private:
             SortedTrackIter current_;
@@ -331,7 +338,7 @@ namespace cxx {
         P &params(const play_iterator &it)
         {
             auto dist =
-                std::distance(storage_->track_list_.cbegin(), it.current_);
+                std::distance(storage_->track_list_.begin(), it.current_);
             detach();
 
             auto new_it = storage_->track_list_.begin();
