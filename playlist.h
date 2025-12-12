@@ -8,6 +8,13 @@
 #include <stdexcept>
 #include <utility>
 
+
+/// to do
+/// 2.put the storage and pointer class outside
+/// 3.improve cow, especially params
+
+/// tommorow - discord tests, exception safety + writing comments, ensuring nothig is left
+
 namespace cxx {
 
     template <typename T, typename P> class playlist {
@@ -136,7 +143,7 @@ namespace cxx {
             {
                 auto map_it = tracks_storage_.find(track);
                 if (map_it == tracks_storage_.end())
-                    throw std::invalid_argument("Track not found");
+                    throw std::invalid_argument("remove, unknown track");
 
                 for (auto track_it : map_it->second.positions_) {
                     track_list_.erase(track_it);
@@ -187,7 +194,7 @@ namespace cxx {
         void pop_front()
         {
             if (storage_->track_list_.empty())
-                throw std::out_of_range("playlist::pop_front");
+                throw std::out_of_range("pop_front, playlist empty");
             detach();
             storage_->pop_front();
         }
@@ -195,7 +202,7 @@ namespace cxx {
         std::pair<const T &, P &> front()
         {
             if (storage_->track_list_.empty()) {
-                throw std::out_of_range("playlist::front: playlist is empty");
+                throw std::out_of_range("front, playlist empty");
             }
 
             detach();
