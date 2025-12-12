@@ -8,20 +8,22 @@
 #include <stdexcept>
 #include <utility>
 
-
 /// to do
 /// 2.put the storage and pointer class outside
 /// 3.improve cow, especially params
 
-/// tommorow - discord tests, exception safety + writing comments, ensuring nothig is left
+/// tommorow - discord tests, exception safety + writing comments, ensuring
+/// nothig is left
 
 namespace cxx {
 
-    template <typename T, typename P> class playlist {
-      private:
+    /* Forward declaration of playlist, will be used in iterators */
+    template <typename T, typename P> class playlist;
+
+    namespace detail {
         /* Forward declarations*/
-        struct TrackMetaData;
-        struct PlaylistEntry;
+        template <typename T, typename P> struct TrackMetaData;
+        template <typename T, typename P> struct PlaylistEntry;
 
         /*
          * We use std::map or std::list because iterators
@@ -37,9 +39,11 @@ namespace cxx {
          * pointers/iterators to these elements remain valid forever,
          * even as other tracks are added or deleted.
          */
-        using TrackMap = std::map<T, TrackMetaData>;
-        using TrackMapIter = typename TrackMap::iterator;
+        template <typename T, typename P>
+        using TrackMap = std::map<T, TrackMetaData<T, P>>;
 
+        template <typename T, typename P>
+        using TrackMapIter = typename TrackMap<T, P>::iterator;
         /*
          * List for sorted tracks
          * - Purpose: Maintains a custom order of T
@@ -49,8 +53,11 @@ namespace cxx {
          * or remove it in O(1) time (given an iterator) without shifting the
          * rest
          */
-        using SortedTrackList = std::list<TrackMapIter>;
-        using SortedTrackIter = typename SortedTrackList::iterator;
+        template <typename T, typename P>
+        using SortedTrackList = std::list<TrackMapIter<T, P>>;
+
+        template <typename T, typename P>
+        using SortedTrackIter = typename SortedTrackList<T, P>::iterator;
 
         /*
          * List for queue of tracks
@@ -60,42 +67,46 @@ namespace cxx {
          * - Content: Stores 'PlaylistEntry' objects which link back to the
          * TrackMap and hold playback-specific params.
          */
-        using PlaylistList = std::list<PlaylistEntry>;
-        using PlaylistIter = typename PlaylistList::iterator;
+        template <typename T, typename P>
+        using PlaylistList = std::list<PlaylistEntry<T, P>>;
 
-        struct PlaylistEntry {
+        template <typename T, typename P>
+        using PlaylistIter = typename PlaylistList<T, P>::iterator;
+
+        /* Used to represent single playlist entry in playlist queue*/
+        template <typename T, typename P> struct PlaylistEntry {
             /*
              * Connects this list position to the central 'tracks_storage_'.
              * Allows access to metadata (Title, Artist) without data
              * duplication and ensures we can track which library item this
              * entry represents.
              */
-            TrackMapIter registry_iter_;
+            TrackMapIter<T, P> registry_iter_;
 
             /* Parameter for our playlist entry */
             P params_;
         };
 
-        struct TrackMetaData {
+        template <typename T, typename P> struct TrackMetaData {
             /* Stores an iterator to our node in the sorted list; used for O(1)
              * removal. */
-            SortedTrackIter sorted_iter_;
+            SortedTrackIter<T, P> sorted_iter_;
 
             /* Registry of every position in the playlist queue where this track
              * (T) appears. */
-            std::list<PlaylistIter> positions_;
+            std::list<PlaylistIter<T, P>> positions_;
         };
 
-        struct Storage {
-            TrackMap tracks_storage_;
-            SortedTrackList sorted_tracks_;
-            PlaylistList track_list_;
+        template <typename T, typename P> struct Storage {
+            TrackMap<T, P> tracks_storage_;
+            SortedTrackList<T, P> sorted_tracks_;
+            PlaylistList<T, P> track_list_;
 
             Storage() = default;
 
             Storage(const Storage &other)
             {
-                for (const PlaylistEntry &old_entry : other.track_list_) {
+                for (const PlaylistEntry<T, P> &old_entry : other.track_list_) {
                     const T &track_val = old_entry.registry_iter_->first;
                     const P &params = old_entry.params_;
 
@@ -126,7 +137,7 @@ namespace cxx {
 
             void pop_front()
             {
-                PlaylistEntry &entry = track_list_.front();
+                PlaylistEntry<T, P> &entry = track_list_.front();
                 auto map_it = entry.registry_iter_;
 
                 map_it->second.positions_.pop_front();
@@ -137,6 +148,11 @@ namespace cxx {
                 }
 
                 track_list_.pop_front();
+            }
+
+            bool has_track(const T &track) const
+            {
+                return tracks_storage_.find(track) != tracks_storage_.end();
             }
 
             void remove(const T &track)
@@ -161,22 +177,63 @@ namespace cxx {
             }
         };
 
-        std::shared_ptr<Storage> storage_;
+        template <typename IteratorType> class PlaylistIteratorWrapper {
+            template <typename T, typename P> friend class cxx::playlist;
+
+          private:
+            IteratorType current_;
+
+            explicit PlaylistIteratorWrapper(IteratorType iter) : current_(iter)
+            {}
+
+          public:
+            PlaylistIteratorWrapper() = default;
+            PlaylistIteratorWrapper &
+            operator=(const PlaylistIteratorWrapper &other) = default;
+
+            bool operator==(const PlaylistIteratorWrapper &other) const
+            {
+                return current_ == other.current_;
+            }
+            bool operator!=(const PlaylistIteratorWrapper &other) const
+            {
+                return current_ != other.current_;
+            }
+
+            PlaylistIteratorWrapper &operator++()
+            {
+                ++current_;
+                return *this;
+            }
+            PlaylistIteratorWrapper operator++(int)
+            {
+                PlaylistIteratorWrapper temp = *this;
+                ++(*this);
+                return temp;
+            }
+        };
+    } // namespace detail
+
+    template <typename T, typename P> class playlist {
+      private:
+        std::shared_ptr<detail::Storage<T, P>> storage_;
 
         void detach()
         {
             if (!storage_.unique()) {
-                storage_ = std::make_shared<Storage>(*storage_);
+                storage_ = std::make_shared<detail::Storage<T, P>>(*storage_);
             }
         }
 
       public:
-        playlist() : storage_(std::make_shared<Storage>()) {}
+        playlist() : storage_(std::make_shared<detail::Storage<T, P>>()) {}
+
         playlist(const playlist &other) noexcept : storage_(other.storage_) {}
+
         playlist(playlist &&other) noexcept
             : storage_(std::move(other.storage_))
         {
-            other.storage_ = std::make_shared<Storage>();
+            other.storage_ = std::make_shared<detail::Storage<T, P>>();
         }
 
         playlist &operator=(playlist other) noexcept
@@ -188,7 +245,7 @@ namespace cxx {
         void push_back(const T &track, const P &params)
         {
             detach();
-           storage_->push_back(track, params);
+            storage_->push_back(track, params);
         }
 
         void pop_front()
@@ -204,7 +261,6 @@ namespace cxx {
             if (storage_->track_list_.empty()) {
                 throw std::out_of_range("front, playlist empty");
             }
-
             detach();
             auto &entry = storage_->track_list_.front();
             return {entry.registry_iter_->first, entry.params_};
@@ -212,6 +268,10 @@ namespace cxx {
 
         void remove(const T &track)
         {
+
+            if (!storage_->has_track(track))
+                throw std::invalid_argument("remove, unknown track");
+
             detach();
             storage_->remove(track);
         }
@@ -224,93 +284,8 @@ namespace cxx {
 
         size_t size() const noexcept { return storage_->track_list_.size(); }
 
-        class play_iterator {
-            friend class playlist<T, P>;
-
-          private:
-            PlaylistIter current_;
-
-            explicit play_iterator(PlaylistIter iter) : current_(iter) {}
-            play_iterator() = default;
-
-          public:
-            play_iterator &operator=(const play_iterator &other) = default;
-
-            bool operator==(const play_iterator &other) const
-            {
-                return current_ == other.current_;
-            }
-            bool operator!=(const play_iterator &other) const
-            {
-                return current_ != other.current_;
-            }
-
-            play_iterator &operator++()
-            {
-                ++current_;
-                return *this;
-            }
-            play_iterator operator++(int)
-            {
-                play_iterator temp = *this;
-                ++(*this);
-                return temp;
-            }
-        };
-
-        play_iterator play_begin() const
-        {
-            return play_iterator(storage_->track_list_.begin());
-        }
-        play_iterator play_end() const
-        {
-            return play_iterator(storage_->track_list_.end());
-        }
-
-        class sorted_iterator {
-            friend class playlist<T, P>;
-
-          private:
-            SortedTrackIter current_;
-
-            explicit sorted_iterator(SortedTrackIter iter) noexcept
-                : current_(iter)
-            {}
-            sorted_iterator() = default;
-
-          public:
-            sorted_iterator &operator=(const sorted_iterator &other) = default;
-
-            bool operator==(const sorted_iterator &other) const noexcept
-            {
-                return current_ == other.current_;
-            }
-            bool operator!=(const sorted_iterator &other) const noexcept
-            {
-                return current_ != other.current_;
-            }
-
-            sorted_iterator &operator++() noexcept
-            {
-                ++current_;
-                return *this;
-            }
-            sorted_iterator operator++(int) noexcept
-            {
-                sorted_iterator temp = *this;
-                ++(*this);
-                return temp;
-            }
-
-            const TrackMetaData &operator*() const noexcept
-            {
-                return **current_;
-            }
-            const TrackMetaData *operator->() const noexcept
-            {
-                return &(**current_);
-            }
-        };
+        using sorted_iterator =
+            detail::PlaylistIteratorWrapper<detail::SortedTrackIter<T, P>>;
 
         sorted_iterator sorted_begin() const noexcept
         {
@@ -320,6 +295,19 @@ namespace cxx {
         sorted_iterator sorted_end() const noexcept
         {
             return sorted_iterator(storage_->sorted_tracks_.end());
+        }
+
+        using play_iterator =
+            detail::PlaylistIteratorWrapper<detail::PlaylistIter<T, P>>;
+
+        play_iterator play_begin() const noexcept
+        {
+            return play_iterator(storage_->track_list_.begin());
+        }
+
+        play_iterator play_end() const noexcept
+        {
+            return play_iterator(storage_->track_list_.end());
         }
 
         const std::pair<const T &, const P &>
