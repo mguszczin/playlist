@@ -9,7 +9,6 @@
 #include <utility>
 
 /// to do
-/// 2.put the storage and pointer class outside
 /// 3.improve cow, especially params
 
 /// tommorow - discord tests, exception safety + writing comments, ensuring
@@ -118,24 +117,43 @@ namespace cxx {
             {
                 auto [map_iterator, was_inserted] =
                     tracks_storage_.try_emplace(track);
+                bool added_to_sorted = false;
 
-                if (was_inserted) {
-                    auto next_map_it = std::next(map_iterator);
-                    auto insert_pos = (next_map_it == tracks_storage_.end())
-                                          ? sorted_tracks_.end()
-                                          : next_map_it->second.sorted_iter_;
+                try {
+                    if (was_inserted) {
+                        auto next_map_it = std::next(map_iterator);
+                        auto insert_pos = (next_map_it == tracks_storage_.end())
+                                            ? sorted_tracks_.end()
+                                            : next_map_it->second.sorted_iter_;
 
-                    auto new_it =
-                        sorted_tracks_.insert(insert_pos, map_iterator);
-                    map_iterator->second.sorted_iter_ = new_it;
+                        auto new_it =
+                            sorted_tracks_.insert(insert_pos, map_iterator);
+                        map_iterator->second.sorted_iter_ = new_it;
+
+                        added_to_sorted = true;
+                    }
+                
+                    track_list_.push_back({map_iterator, params});
+                    auto new_queue_it = std::prev(track_list_.end());
+                    try {
+                        map_iterator->second.positions_.push_back(new_queue_it);
+                    } catch(...) {
+                        track_list_.pop_back();
+                        throw;
+                    }
+
+                } catch (...) {
+                    if (was_inserted) {
+                        if (added_to_sorted) {
+                            sorted_tracks_.erase(map_iterator->second.sorted_iter_);
+                        }
+                        tracks_storage_.erase(map_iterator);
+                    }
+                    throw;
                 }
-
-                track_list_.push_back({map_iterator, params});
-                auto new_queue_it = std::prev(track_list_.end());
-                map_iterator->second.positions_.push_back(new_queue_it);
             }
 
-            void pop_front()
+            void pop_front() noexcept
             {
                 PlaylistEntry<T, P> &entry = track_list_.front();
                 auto map_it = entry.registry_iter_;
@@ -150,16 +168,14 @@ namespace cxx {
                 track_list_.pop_front();
             }
 
-            bool has_track(const T &track) const
+            bool has_track(const T &track) const noexcept
             {
                 return tracks_storage_.find(track) != tracks_storage_.end();
             }
 
-            void remove(const T &track)
+            void remove(const T &track) noexcept
             {
                 auto map_it = tracks_storage_.find(track);
-                if (map_it == tracks_storage_.end())
-                    throw std::invalid_argument("remove, unknown track");
 
                 for (auto track_it : map_it->second.positions_) {
                     track_list_.erase(track_it);
@@ -169,7 +185,7 @@ namespace cxx {
                 tracks_storage_.erase(map_it);
             }
 
-            void clear()
+            void clear() noexcept
             {
                 track_list_.clear();
                 sorted_tracks_.clear();
@@ -183,8 +199,8 @@ namespace cxx {
           private:
             IteratorType current_;
 
-            explicit PlaylistIteratorWrapper(IteratorType iter) : current_(iter)
-            {}
+            explicit PlaylistIteratorWrapper(IteratorType iter) : 
+                                                    current_(iter) {}
 
           public:
             PlaylistIteratorWrapper() = default;
@@ -268,7 +284,6 @@ namespace cxx {
 
         void remove(const T &track)
         {
-
             if (!storage_->has_track(track))
                 throw std::invalid_argument("remove, unknown track");
 
