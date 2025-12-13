@@ -119,9 +119,10 @@ namespace cxx {
                 try {
                     if (was_inserted) {
                         auto next_map_it = std::next(map_iterator);
-                        auto insert_pos = (next_map_it == tracks_storage_.end())
-                                            ? sorted_tracks_.end()
-                                            : next_map_it->second.sorted_iter_;
+                        auto insert_pos =
+                            (next_map_it == tracks_storage_.end())
+                                ? sorted_tracks_.end()
+                                : next_map_it->second.sorted_iter_;
 
                         auto new_it =
                             sorted_tracks_.insert(insert_pos, map_iterator);
@@ -129,12 +130,12 @@ namespace cxx {
 
                         added_to_sorted = true;
                     }
-                
+
                     track_list_.push_back({map_iterator, params});
                     auto new_queue_it = std::prev(track_list_.end());
                     try {
                         map_iterator->second.positions_.push_back(new_queue_it);
-                    } catch(...) {
+                    } catch (...) {
                         track_list_.pop_back();
                         throw;
                     }
@@ -142,7 +143,8 @@ namespace cxx {
                 } catch (...) {
                     if (was_inserted) {
                         if (added_to_sorted) {
-                            sorted_tracks_.erase(map_iterator->second.sorted_iter_);
+                            sorted_tracks_.erase(
+                                map_iterator->second.sorted_iter_);
                         }
                         tracks_storage_.erase(map_iterator);
                     }
@@ -165,15 +167,13 @@ namespace cxx {
                 track_list_.pop_front();
             }
 
-            bool has_track(const T &track) const noexcept
+            bool has_track(const T &track) const
             {
                 return tracks_storage_.find(track) != tracks_storage_.end();
             }
 
-            void remove(const T &track) noexcept
+            void remove(TrackMapIter<T, P> map_it) noexcept
             {
-                auto map_it = tracks_storage_.find(track);
-
                 for (auto track_it : map_it->second.positions_) {
                     track_list_.erase(track_it);
                 }
@@ -196,8 +196,8 @@ namespace cxx {
           private:
             IteratorType current_;
 
-            explicit PlaylistIteratorWrapper(IteratorType iter) : 
-                                                    current_(iter) {}
+            explicit PlaylistIteratorWrapper(IteratorType iter) : current_(iter)
+            {}
 
           public:
             PlaylistIteratorWrapper() = default;
@@ -234,28 +234,38 @@ namespace cxx {
 
         void detach()
         {
-            if (!storage_.unique()) {
+            if (!storage_)
+                storage_ = std::make_shared<detail::Storage<T, P>>();
+            else if (!storage_.unique())
                 storage_ = std::make_shared<detail::Storage<T, P>>(*storage_);
-            }
         }
 
       public:
         playlist() : storage_(std::make_shared<detail::Storage<T, P>>()) {}
 
-        playlist(const playlist &other) noexcept
+        playlist(const playlist &other)
         {
+            if (!other.storage_) {
+                storage_ = std::make_shared<detail::Storage<T, P>>();
+                return;
+            }
+
             if (other.is_shareable)
                 storage_ = other.storage_;
             else
-                storage_ = std::make_shared<detail::Storage<T, P>>(*other.storage_);
+                storage_ =
+                    std::make_shared<detail::Storage<T, P>>(*other.storage_);
         }
 
-        playlist(playlist &&other) noexcept 
-            :storage_(std::move(other.storage_)),
-             is_shareable(other.is_shareable)
+        playlist(playlist &&other) noexcept
+            : storage_(std::move(other.storage_)),
+              is_shareable(other.is_shareable)
         {
-            other.is_shareable = true; 
+            other.is_shareable = true;
+            other.storage_ = nullptr;
         }
+
+        ~playlist() = default;
 
         playlist &operator=(playlist other) noexcept
         {
@@ -274,18 +284,17 @@ namespace cxx {
         {
             if (storage_->track_list_.empty())
                 throw std::out_of_range("pop_front, playlist empty");
+
             detach();
             storage_->pop_front();
         }
 
-        std::pair<const T &, P &> front()
+        std::pair<const T &, const P &> front()
         {
             if (storage_->track_list_.empty()) {
                 throw std::out_of_range("front, playlist empty");
             }
 
-            is_shareable = false;
-            detach();
             auto &entry = storage_->track_list_.front();
             return {entry.registry_iter_->first, entry.params_};
         }
@@ -296,7 +305,8 @@ namespace cxx {
                 throw std::invalid_argument("remove, unknown track");
 
             detach();
-            storage_->remove(track);
+            auto map_it = storage_->tracks_storage_.find(track);
+            storage_->remove(map_it);
         }
 
         void clear()
@@ -305,7 +315,10 @@ namespace cxx {
             storage_->clear();
         }
 
-        size_t size() const noexcept { return storage_->track_list_.size(); }
+        size_t size() const noexcept
+        {
+            return storage_ ? storage_->track_list_.size() : 0;
+        }
 
         using sorted_iterator =
             detail::PlaylistIteratorWrapper<detail::SortedTrackIter<T, P>>;
@@ -358,7 +371,7 @@ namespace cxx {
             is_shareable = false;
             if (storage_.unique())
                 return it.current_->params_;
-            
+
             auto dist =
                 std::distance(storage_->track_list_.begin(), it.current_);
             detach();
