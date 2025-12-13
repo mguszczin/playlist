@@ -8,10 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
-/// to do
-/// 3.improve cow, especially params
-
-/// tommorow - discord tests, exception safety + writing comments, ensuring
+/// cow, testy, wszystko
 /// nothig is left
 
 namespace cxx {
@@ -233,6 +230,7 @@ namespace cxx {
     template <typename T, typename P> class playlist {
       private:
         std::shared_ptr<detail::Storage<T, P>> storage_;
+        bool is_shareable = true;
 
         void detach()
         {
@@ -244,17 +242,25 @@ namespace cxx {
       public:
         playlist() : storage_(std::make_shared<detail::Storage<T, P>>()) {}
 
-        playlist(const playlist &other) noexcept : storage_(other.storage_) {}
-
-        playlist(playlist &&other) noexcept
-            : storage_(std::move(other.storage_))
+        playlist(const playlist &other) noexcept
         {
-            other.storage_ = std::make_shared<detail::Storage<T, P>>();
+            if (other.is_shareable)
+                storage_ = other.storage_;
+            else
+                storage_ = std::make_shared<detail::Storage<T, P>>(*other.storage_);
+        }
+
+        playlist(playlist &&other) noexcept 
+            :storage_(std::move(other.storage_)),
+             is_shareable(other.is_shareable)
+        {
+            other.is_shareable = true; 
         }
 
         playlist &operator=(playlist other) noexcept
         {
             std::swap(storage_, other.storage_);
+            std::swap(is_shareable, other.is_shareable);
             return *this;
         }
 
@@ -277,6 +283,8 @@ namespace cxx {
             if (storage_->track_list_.empty()) {
                 throw std::out_of_range("front, playlist empty");
             }
+
+            is_shareable = false;
             detach();
             auto &entry = storage_->track_list_.front();
             return {entry.registry_iter_->first, entry.params_};
@@ -347,6 +355,10 @@ namespace cxx {
 
         P &params(const play_iterator &it)
         {
+            is_shareable = false;
+            if (storage_.unique())
+                return it.current_->params_;
+            
             auto dist =
                 std::distance(storage_->track_list_.begin(), it.current_);
             detach();
