@@ -39,9 +39,12 @@ namespace cxx {
      * failure), the playlist state remains unchanged.
      * - **No-Throw Guarantee:** Accessors, const iterators, and move operations
      * are `noexcept`
+     * NOTE:
+     * We will treat nullptr to Storage as empty playlist.
+     * This will allow us to make methods like move constructor non-throwable
      */
     template <typename T, typename P> class playlist {
-    private:
+      private:
         /**
          * CORE ARCHITECTURE:
          * We utilize a 3-container design. The foundation is "Iterator
@@ -218,16 +221,17 @@ namespace cxx {
                     track_list_.push_back({map_iterator, params});
                     added_to_track_list = true;
 
-                    auto new_list_it = std::prev(track_list_.end());;
+                    auto new_list_it = std::prev(track_list_.end());
+                    ;
                     map_iterator->second.positions_.push_back(new_list_it);
                 } catch (...) {
-                    if(added_to_sorted_list)
+                    if (added_to_sorted_list)
                         sorted_tracks_.erase(map_iterator->second.sorted_iter_);
 
-                    if(added_to_track_list)
+                    if (added_to_track_list)
                         track_list_.pop_back();
 
-                    if(was_inserted)
+                    if (was_inserted)
                         tracks_storage_.erase(map_iterator);
                     throw;
                 }
@@ -288,28 +292,34 @@ namespace cxx {
          * access. This iterator does not support dereferencing (* or ->).
          * Access to the actual data is handled by the Playlist interface
          * directly to maintain encapsulation.
+         * We maintain a pointer to the parent playlist to ensure iterator
+         * provenance. This allows us to distinguish between iterators that
+         * point to the same underlying data but originate from different
+         * playlist instances.
          */
-        template <std::forward_iterator IteratorType>
-        class PlaylistIterator {
+        template <std::forward_iterator IteratorType> class PlaylistIterator {
           private:
             friend class playlist;
 
             IteratorType current_;
             const playlist *owning_class_ = nullptr;
 
-            explicit PlaylistIterator(IteratorType iter, const playlist *owner) noexcept
-            : current_(iter), owning_class_(owner) {}
+            explicit PlaylistIterator(IteratorType iter,
+                                      const playlist *owner) noexcept
+                : current_(iter), owning_class_(owner)
+            {}
 
           public:
             PlaylistIterator() noexcept = default;
-            PlaylistIterator(const PlaylistIterator&) noexcept = default;
-        
+            PlaylistIterator(const PlaylistIterator &) noexcept = default;
+
             PlaylistIterator &
             operator=(const PlaylistIterator &other) noexcept = default;
 
             bool operator==(const PlaylistIterator &other) const noexcept
             {
-                return current_ == other.current_ && owning_class_ == other.owning_class_;
+                return current_ == other.current_ &&
+                       owning_class_ == other.owning_class_;
             }
             bool operator!=(const PlaylistIterator &other) const noexcept
             {
@@ -333,6 +343,13 @@ namespace cxx {
         };
 
       public:
+        /**
+         * NOTE:
+         * The iterators specified below will cause undefined behavior when
+         * trying to access elements outside the range provided by begin() and
+         * end(), especially when trying to access an empty playlist.
+         */
+
         /*
          * Opaque iterator for traversing the Library (Sorted Index).
          * - Iterates over unique tracks in the order defined by the internal
@@ -340,19 +357,20 @@ namespace cxx {
          * - "Opaque": Cannot be dereferenced directly. Use `pay(iterator)` to
          * access the Track ID and occurrence count.
          */
-        using sorted_iterator =
-            PlaylistIterator<SortedTrackIter>;
+        using sorted_iterator = PlaylistIterator<SortedTrackIter>;
 
         sorted_iterator sorted_begin() const noexcept
         {
-            return storage_ ? sorted_iterator(storage_->sorted_tracks_.begin(), this)
-                            : sorted_iterator({}, this);
+            return storage_
+                       ? sorted_iterator(storage_->sorted_tracks_.begin(), this)
+                       : sorted_iterator({}, this);
         }
 
         sorted_iterator sorted_end() const noexcept
         {
-            return storage_ ? sorted_iterator(storage_->sorted_tracks_.end(), this)
-                            : sorted_iterator({}, this);
+            return storage_
+                       ? sorted_iterator(storage_->sorted_tracks_.end(), this)
+                       : sorted_iterator({}, this);
         }
 
         /* * Opaque iterator for traversing the Playback Queue.
@@ -375,19 +393,20 @@ namespace cxx {
                             : play_iterator({}, this);
         }
 
-        
-        playlist() noexcept : storage_(std::make_shared<Storage>()), is_shareable(true) {}
+        /* Note - we will treat empty storage as nullptr */
+        playlist() noexcept : storage_(nullptr), is_shareable(true) {}
 
         /* Copy Constructor: Implements the CoW logic. */
         playlist(const playlist &other)
-            : storage_( !other.storage_ 
-                ? nullptr 
-                : (other.is_shareable 
-                   ? other.storage_ 
-                   : std::make_shared<Storage>(*other.storage_)) ) {}
+            : storage_(!other.storage_
+                           ? nullptr
+                           : (other.is_shareable
+                                  ? other.storage_
+                                  : std::make_shared<Storage>(*other.storage_)))
+        {}
 
-        /* Steals the storage pointer and resets 'other' to a clean, valid
-         * state. */
+        /* Move Constructor: Steals the storage pointer and resets 'other' to a
+         * clean, valid state. */
         playlist(playlist &&other) noexcept
             : storage_(std::move(other.storage_)),
               is_shareable(other.is_shareable)
@@ -397,6 +416,11 @@ namespace cxx {
 
         ~playlist() = default;
 
+        /*
+         * Assignment operator, uses copy-and-swap idiom,
+         * copy constructor, when taking by value, might throw so we can't
+         * declare the function and noexcept
+         */
         playlist &operator=(playlist other)
         {
             std::swap(storage_, other.storage_);
@@ -404,6 +428,12 @@ namespace cxx {
             return *this;
         }
 
+        /**
+         * Add new element to playlist.
+         * Function first pushes back element to temp storage, so that strong
+         * exception safety is provided (we don't want to assign a new copy to
+         * our object before running a push_back that might throw)
+         */
         void push_back(const T &track, const P &params)
         {
             if (storage_.use_count() == 1) {
@@ -417,6 +447,10 @@ namespace cxx {
             is_shareable = true;
         }
 
+        /*
+         * Removes the front track in our tracklist.
+         * Throws std::out_of_range() if playlist is empty.
+         */
         void pop_front()
         {
             if (!storage_ || storage_->track_list_.empty())
@@ -427,6 +461,10 @@ namespace cxx {
             is_shareable = true;
         }
 
+        /**
+         * Returns a const reference to the front track in our tracklist.
+         * Throws std::out_of_range() if tracklist is empty.
+         */
         std::pair<const T &, const P &> front() const
         {
             if (!storage_ || storage_->track_list_.empty()) {
@@ -437,6 +475,12 @@ namespace cxx {
             return {entry.registry_iter_->first, entry.params_};
         }
 
+        /**
+         * Removes occurences of `track` from our tracklist.
+         * Provides a strong exception safety, if map.find() throws.
+         * If playlist doesn't contain `track` function throws
+         * `std::invalid_argument`
+         */
         void remove(const T &track)
         {
             if (!storage_ || !storage_->is_track_present(track))
@@ -458,6 +502,7 @@ namespace cxx {
 
         /**
          * Clears the whole playlist, and all of storage containers.
+         * We use the assumption that we treat nullptr as empty playlist.
          */
         void clear() noexcept
         {
@@ -471,6 +516,8 @@ namespace cxx {
             return storage_ ? storage_->track_list_.size() : 0;
         }
 
+        /* Returns a const reference to the particular position in playlist
+         * pointed by `it` */
         const std::pair<const T &, const P &>
         play(const play_iterator &it) const noexcept
         {
@@ -480,6 +527,8 @@ namespace cxx {
             return {map_iter->first, list_iter->params_};
         }
 
+        /* Returns a const reference to the track pointed by `it`, with its
+         * number of occurences */
         const std::pair<const T &, size_t>
         pay(const sorted_iterator &it) const noexcept
         {
@@ -501,7 +550,8 @@ namespace cxx {
         P &params(const play_iterator &it)
         {
             if (storage_.use_count() == 1) {
-                /* We set is_sherable inside this if case because detach might throw error*/
+                /* We set is_sherable inside this `if` and not above because
+                 * detach might throw an error*/
                 is_shareable = false;
                 return it.current_->params_;
             }
@@ -510,6 +560,7 @@ namespace cxx {
                 std::distance(storage_->track_list_.begin(), it.current_);
             detach();
 
+            /* Now we can safely set `is_sherable` to false */
             is_shareable = false;
             auto new_it = storage_->track_list_.begin();
             std::advance(new_it, dist);
@@ -522,9 +573,8 @@ namespace cxx {
         {
             return it.current_->params_;
         }
-    
+
       private:
-        
         /* Shared state. Multiple playlists point here until a write occurs
          * (CoW). */
         std::shared_ptr<Storage> storage_;
