@@ -166,7 +166,7 @@ namespace cxx {
             }
 
           public:
-            Storage() = default;
+            Storage() noexcept = default;
 
             /**
              * This constructor is the "Safety Valve" of the Copy-on-Write
@@ -280,17 +280,6 @@ namespace cxx {
                 sorted_tracks_.erase(map_it->second.sorted_iter_);
                 tracks_storage_.erase(map_it);
             }
-
-            /**
-             * Resets all internal containers to empty state. Complexity: O(N)
-             * where N is the maximal size of all 3 containers
-             */
-            void clear() noexcept
-            {
-                track_list_.clear();
-                sorted_tracks_.clear();
-                tracks_storage_.clear();
-            }
         };
 
         /*
@@ -387,22 +376,15 @@ namespace cxx {
         }
 
         
-        playlist() : storage_(std::make_shared<Storage>()) {}
+        playlist() noexcept : storage_(std::make_shared<Storage>()), is_shareable(true) {}
 
         /* Copy Constructor: Implements the CoW logic. */
         playlist(const playlist &other)
-        {
-            /* Case where we are initialized with moved object */
-            if (!other.storage_) {
-                storage_ = std::make_shared<Storage>();
-                return;
-            }
-
-            if (other.is_shareable)
-                storage_ = other.storage_;
-            else
-                storage_ = std::make_shared<Storage>(*other.storage_);
-        }
+            : storage_( !other.storage_ 
+                ? nullptr 
+                : (other.is_shareable 
+                   ? other.storage_ 
+                   : std::make_shared<Storage>(*other.storage_)) ) {}
 
         /* Steals the storage pointer and resets 'other' to a clean, valid
          * state. */
@@ -410,8 +392,7 @@ namespace cxx {
             : storage_(std::move(other.storage_)),
               is_shareable(other.is_shareable)
         {
-            other.is_shareable = true;
-            other.storage_ = nullptr;
+            other.clear();
         }
 
         ~playlist() = default;
@@ -478,15 +459,9 @@ namespace cxx {
         /**
          * Clears the whole playlist, and all of storage containers.
          */
-        void clear()
+        void clear() noexcept
         {
-            if (!storage_) 
-                return;
-            else if (storage_.use_count() == 1)
-                storage_->clear();
-            else 
-                storage_ = std::make_shared<Storage>();
-
+            storage_.reset();
             is_shareable = true;
         }
 
