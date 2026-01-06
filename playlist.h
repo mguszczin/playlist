@@ -29,7 +29,7 @@ namespace cxx {
      * - `std::list` (SortedTrackList): Maintains a sorted view of the library.
      * - `std::list` (PlaylistList): Maintains the playback sequence.
      * * ITERATORS:
-     * Uses `detail::PlaylistIteratorWrapper` to provide "Opaque Iterators".
+     * Uses `detail::PlaylistIterator` to provide "Opaque Iterators".
      * Users can traverse the list, but cannot dereference iterators directly.
      * Access to data is mediated by `play()`, `pay()`, and `params()` to
      * enforce encapsulation.
@@ -310,6 +310,11 @@ namespace cxx {
             {}
 
           public:
+            using iterator_category = typename std::forward_iterator_tag;
+            using value_type        = typename std::iterator_traits<IteratorType>::value_type;
+            using difference_type   = typename std::iterator_traits<IteratorType>::difference_type;
+            using reference         = typename std::iterator_traits<IteratorType>::reference;
+            
             PlaylistIterator() noexcept = default;
             PlaylistIterator(const PlaylistIterator &) noexcept = default;
 
