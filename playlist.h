@@ -314,7 +314,7 @@ namespace cxx {
             using value_type        = typename std::iterator_traits<IteratorType>::value_type;
             using difference_type   = typename std::iterator_traits<IteratorType>::difference_type;
             using reference         = typename std::iterator_traits<IteratorType>::reference;
-            
+
             PlaylistIterator() noexcept = default;
             PlaylistIterator(const PlaylistIterator &) noexcept = default;
 
